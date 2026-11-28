@@ -147,7 +147,12 @@ async def http_exception_handler(request: Request, exc: Any) -> JSONResponse:
 
 async def validation_exception_handler(request: Request, exc: Any) -> JSONResponse:
     """Handler for request validation errors (422) conforming to RFC 7807."""
-    errors = exc.errors() if hasattr(exc, "errors") else []
+    # Validation inputs, custom messages and context may contain credentials or PII.
+    # Keep only static metadata; locations can also contain user-supplied mapping keys.
+    errors = [
+        {"type": "validation_error", "msg": "Invalid request value"}
+        for _ in (exc.errors() if hasattr(exc, "errors") else [])
+    ]
     return format_problem_response(
         status_code=422,
         title="Unprocessable Entity",
