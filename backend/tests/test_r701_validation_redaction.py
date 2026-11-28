@@ -26,9 +26,9 @@ def test_validation_response_does_not_echo_sensitive_metadata() -> None:
     response = run(validation_exception_handler(request, InvalidRequest()))
     assert response.status_code == 422
     assert response.media_type == "application/problem+json"
-    payload = json.loads(response.body)
+    payload = json.loads(bytes(response.body))
     assert payload["invalid_params"] == [
         {"type": "validation_error", "msg": "Invalid request value"}
     ]
     assert payload["detail"] == "Request validation failed"
-    assert b"private-" not in response.body
+    assert b"private-" not in bytes(response.body)
