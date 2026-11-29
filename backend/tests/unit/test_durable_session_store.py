@@ -144,4 +144,4 @@ def test_login_rate_key_ignores_untrusted_credentials_and_never_keeps_tokens():
     ):
         key = middleware._extract_client_key(request("/v1/auth/me", header))
         assert "private-test-value" not in key
-        assert len(key.rsplit(":", 1)[1]) == 64
+        assert key == "ip:127.0.0.1"

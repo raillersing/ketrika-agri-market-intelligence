@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
 import threading
 import time
-from collections import defaultdict
+from collections import OrderedDict
 from collections.abc import Callable
+from math import ceil, isfinite
 from typing import Any
 
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
@@ -17,38 +17,53 @@ from starlette.responses import JSONResponse, Response
 class InMemoryRateLimiter:
     """Thread-safe in-memory sliding window rate limiter."""
 
-    def __init__(self, default_limit: int = 60, window_seconds: float = 60.0) -> None:
+    def __init__(
+        self,
+        default_limit: int = 60,
+        window_seconds: float = 60.0,
+        max_clients: int = 10000,
+    ) -> None:
+        if default_limit < 1 or max_clients < 1:
+            raise ValueError("Rate limits and capacity must be positive")
+        if not isfinite(window_seconds) or window_seconds <= 0:
+            raise ValueError("Window must be finite and positive")
         self.default_limit = default_limit
         self.window_seconds = window_seconds
+        self.max_clients = max_clients
         self._lock = threading.Lock()
-        self._records: dict[str, list[float]] = defaultdict(list)
+        self._records: OrderedDict[str, list[float]] = OrderedDict()
 
     def check(self, key: str, limit: int | None = None) -> tuple[bool, int, int]:
-        """Check if request for key is allowed under rate limit.
-
-        Returns:
-            (is_allowed, remaining, retry_after)
-        """
-        max_requests = limit or self.default_limit
-        now = time.time()
-        cutoff = now - self.window_seconds
+        """Bound state without evicting active clients to grant fresh quotas."""
+        max_requests = min(limit or self.default_limit, self.default_limit)
+        if max_requests < 1:
+            raise ValueError("Rate limit must be positive")
 
         with self._lock:
-            # Filter out timestamps older than sliding window
-            timestamps = [ts for ts in self._records[key] if ts > cutoff]
+            now = time.monotonic()
+            cutoff = now - self.window_seconds
 
+            # Entries are ordered by their last accepted request.
+            while self._records:
+                oldest = next(iter(self._records.values()))
+                if oldest[-1] > cutoff:
+                    break
+                self._records.popitem(last=False)
+
+            if key not in self._records and len(self._records) >= self.max_clients:
+                oldest = next(iter(self._records.values()))
+                return False, 0, max(1, ceil(oldest[-1] + self.window_seconds - now))
+
+            timestamps = [ts for ts in self._records.get(key, []) if ts > cutoff]
             if len(timestamps) >= max_requests:
-                # Rate limit exceeded
-                oldest_ts = timestamps[0]
-                retry_after = max(1, int(self.window_seconds - (now - oldest_ts)))
+                retry_after = max(1, ceil(timestamps[0] + self.window_seconds - now))
                 self._records[key] = timestamps
                 return False, 0, retry_after
 
-            # Allow request
             timestamps.append(now)
             self._records[key] = timestamps
-            remaining = max_requests - len(timestamps)
-            return True, remaining, 0
+            self._records.move_to_end(key)
+            return True, max_requests - len(timestamps), 0
 
     def reset(self, key: str | None = None) -> None:
         """Reset records for testing."""
@@ -83,27 +98,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         }
 
     def _extract_client_key(self, request: Request) -> str:
-        """Extract rate limiting key from X-API-Key, Bearer token, or IP."""
+        """Use the ASGI peer identity, not unverified credential headers."""
         client_host = request.client.host if request.client else "unknown"
-        if request.url.path == "/v1/auth/login":
-            return f"ip:{client_host}"
-        # 1. X-API-Key header
-        api_key = request.headers.get("x-api-key")
-        if api_key:
-            return f"key:{hashlib.sha256(api_key.strip().encode()).hexdigest()}"
-
-        # 2. Authorization header
-        auth_header = request.headers.get("authorization")
-        if auth_header and auth_header.lower().startswith("bearer "):
-            token = auth_header[7:].strip()
-            return f"bearer:{hashlib.sha256(token.encode()).hexdigest()}"
-
-        # 3. Client cookie
-        cookie_token = request.cookies.get("session_token")
-        if cookie_token:
-            return f"cookie:{hashlib.sha256(cookie_token.encode()).hexdigest()}"
-
-        # 4. Fallback to client IP
         return f"ip:{client_host}"
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
