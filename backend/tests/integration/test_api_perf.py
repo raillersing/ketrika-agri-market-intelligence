@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import time
 
 import numpy as np
@@ -56,7 +55,7 @@ def test_rate_limiter_strict_60_req_per_minute(db_session: Session, client: Test
     headers = {"X-API-Key": test_key}
 
     # Reset any records for this key
-    rate_limiter.reset(f"key:{hashlib.sha256(test_key.encode()).hexdigest()}")
+    rate_limiter.reset()
 
     # Fire 60 requests - all must succeed (200 OK)
     for i in range(60):
@@ -76,11 +75,13 @@ def test_rate_limiter_strict_60_req_per_minute(db_session: Session, client: Test
     assert data_429["title"] == "Too Many Requests"
     assert "Rate limit" in data_429["detail"]
 
-    # Another client key must still be allowed
+    # Another credential from the exhausted peer must not create a fresh quota
     other_key, _ = create_api_key_for_user(db_session, admin)
     db_session.commit()
     res_other = client.get("/v1/products", headers={"X-API-Key": other_key})
-    assert res_other.status_code == 200
+    assert res_other.status_code == 429
+    with TestClient(app, client=("192.0.2.2", 50000)) as other_client:
+        assert other_client.get("/v1/products", headers={"X-API-Key": other_key}).status_code == 200
 
     # Exempt path (/v1/health) must not be throttled even with the exhausted key
     res_health = client.get("/v1/health", headers=headers)
@@ -118,19 +119,25 @@ def test_aggregated_endpoints_latency_p95(db_session: Session, client: TestClien
         rate_limiter.reset()
 
         tokens = [create_access_token(admin) for _ in range(4)]
-        for req_idx in range(n_requests):
-            # Rotate client key every 50 requests so rate limit does not interfere
-            headers = {"Authorization": f"Bearer {tokens[req_idx // 50]}"}
+        from contextlib import ExitStack
 
-            t0 = time.perf_counter()
-            resp = client.get(endpoint, headers=headers)
-            t1 = time.perf_counter()
+        with ExitStack() as stack:
+            peers = [
+                stack.enter_context(TestClient(app, client=(f"192.0.2.{i + 1}", 50000)))
+                for i in range(4)
+            ]
+            for req_idx in range(n_requests):
+                headers = {"Authorization": f"Bearer {tokens[req_idx // 50]}"}
 
-            assert resp.status_code == 200, (
-                f"Benchmark request to {endpoint} returned {resp.status_code}"
-            )
-            latency_ms = (t1 - t0) * 1000.0
-            latencies_ms.append(latency_ms)
+                t0 = time.perf_counter()
+                resp = peers[req_idx // 50].get(endpoint, headers=headers)
+                t1 = time.perf_counter()
+
+                assert resp.status_code == 200, (
+                    f"Benchmark request to {endpoint} returned {resp.status_code}"
+                )
+                latency_ms = (t1 - t0) * 1000.0
+                latencies_ms.append(latency_ms)
 
         lat_arr = np.array(latencies_ms)
         p50 = float(np.percentile(lat_arr, 50))
