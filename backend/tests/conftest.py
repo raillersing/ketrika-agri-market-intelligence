@@ -114,3 +114,15 @@ def authenticated_unit_reader():
             app.dependency_overrides.pop(get_current_user, None)
         else:
             app.dependency_overrides[get_current_user] = previous
+
+
+@pytest.fixture(autouse=True)
+def isolated_api_rate_quota():
+    """Keep real quota enforcement while isolating independent test scenarios."""
+    from ketrika.api.rate_limit import rate_limiter
+
+    rate_limiter.reset()
+    try:
+        yield
+    finally:
+        rate_limiter.reset()
