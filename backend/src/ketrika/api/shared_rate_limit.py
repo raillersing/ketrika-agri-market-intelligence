@@ -40,9 +40,7 @@ class PostgresRateLimiter:
                 {"digest": digest},
             ).first()
             if row is None:
-                count = session.execute(
-                    text("SELECT count(*) FROM auth.request_quota")
-                ).scalar_one()
+                count = session.execute(text("SELECT count(*) FROM auth.request_quota")).scalar_one()
                 if count >= self.max_clients:
                     oldest = session.execute(
                         text("SELECT min(last_accepted) FROM auth.request_quota")
