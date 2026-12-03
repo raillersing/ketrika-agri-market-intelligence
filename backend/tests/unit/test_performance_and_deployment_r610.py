@@ -67,7 +67,7 @@ def test_concurrent_authenticated_http_latency_p95(
         token = create_access_token(client_user)
         client_headers_list.append({"Authorization": f"Bearer {token}"})
 
-    client = TestClient(app)
+    clients = [TestClient(app, client=(f"192.0.2.{i + 1}", 50000)) for i in range(5)]
 
     endpoints_to_measure = [
         "/v1/health",
@@ -83,7 +83,7 @@ def test_concurrent_authenticated_http_latency_p95(
 
         # 1. Ten warm-up requests (R6.10 directive)
         for i in range(10):
-            res_warm = client.get(endpoint, headers=client_headers_list[i % 5])
+            res_warm = clients[i % 5].get(endpoint, headers=client_headers_list[i % 5])
             assert res_warm.status_code == 200
 
         # 2. Benchmark 100 requests with 5 concurrent client threads
@@ -94,7 +94,7 @@ def test_concurrent_authenticated_http_latency_p95(
             nonlocal errors
             h = client_headers_list[req_idx % 5]
             t0 = time.perf_counter()
-            resp = client.get(target_url, headers=h)
+            resp = clients[req_idx % 5].get(target_url, headers=h)
             t1 = time.perf_counter()
             if resp.status_code != 200:
                 errors += 1
