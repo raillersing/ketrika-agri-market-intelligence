@@ -9,9 +9,13 @@ from collections.abc import Callable
 from math import ceil, isfinite
 from typing import Any
 
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
+
+from ketrika.api.shared_rate_limit import PostgresRateLimiter
 
 
 class InMemoryRateLimiter:
@@ -84,7 +88,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     def __init__(
         self,
         app: Callable[..., Any],
-        limiter: InMemoryRateLimiter = rate_limiter,
+        limiter: InMemoryRateLimiter | PostgresRateLimiter = rate_limiter,
         exempt_paths: set[str] | None = None,
     ) -> None:
         super().__init__(app)
@@ -108,7 +112,22 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         client_key = self._extract_client_key(request)
-        allowed, remaining, retry_after = self.limiter.check(client_key)
+        try:
+            allowed, remaining, retry_after = await run_in_threadpool(
+                self.limiter.check, client_key
+            )
+        except SQLAlchemyError:
+            return JSONResponse(
+                status_code=503,
+                media_type="application/problem+json",
+                headers={"Retry-After": "5", "Cache-Control": "no-store"},
+                content={
+                    "type": "about:blank",
+                    "title": "Service Unavailable",
+                    "status": 503,
+                    "detail": "Request quota service unavailable",
+                },
+            )
 
         if not allowed:
             # Return RFC 7807 429 Too Many Requests
