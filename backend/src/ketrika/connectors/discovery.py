@@ -164,7 +164,7 @@ class CatalogDiscoveryEngine:
                     error="http_304_without_catalog_snapshot",
                 )
 
-            if resp.status_code >= 400:
+            if resp.status_code != 200:
                 return DiscoveryResult(
                     status=DiscoveryStatus.DISCOVERY_FAILED,
                     source_id=self.source_id,
@@ -236,7 +236,7 @@ class CatalogDiscoveryEngine:
         status = (
             DiscoveryStatus.NEW_EDITIONS_AVAILABLE
             if unique_editions
-            else DiscoveryStatus.NO_NEW_EDITION
+            else DiscoveryStatus.EMPTY_PARSING
         )
         return DiscoveryResult(
             status=status,
@@ -289,7 +289,7 @@ class CatalogDiscoveryEngine:
                 error="http_304_without_catalog_snapshot",
             )
 
-        if resp.status_code >= 400:
+        if resp.status_code != 200:
             return DiscoveryResult(
                 status=DiscoveryStatus.DISCOVERY_FAILED,
                 source_id=self.source_id,
@@ -380,7 +380,7 @@ class CatalogDiscoveryEngine:
             unique.setdefault(edition.url, edition)
         editions = list(unique.values())
         status = (
-            DiscoveryStatus.NEW_EDITIONS_AVAILABLE if editions else DiscoveryStatus.NO_NEW_EDITION
+            DiscoveryStatus.NEW_EDITIONS_AVAILABLE if editions else DiscoveryStatus.EMPTY_PARSING
         )
         return DiscoveryResult(
             status=status,
@@ -441,6 +441,8 @@ def classify_ingestion_outcome(
     """Classify connector execution into one of: 'no_new_edition', 'discovery_failed', 'empty_parsing', or 'success'."""
     if discovery_result.status == DiscoveryStatus.DISCOVERY_FAILED:
         return "discovery_failed"
+    if discovery_result.status == DiscoveryStatus.EMPTY_PARSING:
+        return "empty_parsing"
 
     if (
         discovery_result.status == DiscoveryStatus.NO_NEW_EDITION
