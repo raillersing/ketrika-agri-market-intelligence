@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from email.utils import parsedate_to_datetime
 from enum import StrEnum
 from typing import Any
 
@@ -298,6 +299,11 @@ class CatalogDiscoveryEngine:
 
         for item in items:
             link_node = item.find("link")
+            if link_node is None:
+                for atom_link in item.findall("{http://www.w3.org/2005/Atom}link"):
+                    if atom_link.get("rel", "alternate") == "alternate":
+                        link_node = atom_link
+                        break
             link_href = ""
             if link_node is not None:
                 link_href = link_node.attrib.get("href") or link_node.text or ""
@@ -333,11 +339,14 @@ class CatalogDiscoveryEngine:
                 pub_date_node = item.find("{http://www.w3.org/2005/Atom}updated")
             pub_date: datetime | None = None
             if pub_date_node is not None and pub_date_node.text:
-                from email.utils import parsedate_to_datetime
-
                 try:
-                    pub_date = parsedate_to_datetime(pub_date_node.text)
-                except Exception:
+                    pub_date = datetime.fromisoformat(pub_date_node.text)
+                except ValueError:
+                    try:
+                        pub_date = parsedate_to_datetime(pub_date_node.text)
+                    except (TypeError, ValueError, OverflowError):
+                        pub_date = None
+                if pub_date is not None and pub_date.utcoffset() is None:
                     pub_date = None
 
             editions.append(
@@ -350,6 +359,10 @@ class CatalogDiscoveryEngine:
                 )
             )
 
+        unique: dict[str, DiscoveredEdition] = {}
+        for edition in editions:
+            unique.setdefault(edition.url, edition)
+        editions = list(unique.values())
         status = (
             DiscoveryStatus.NEW_EDITIONS_AVAILABLE if editions else DiscoveryStatus.NO_NEW_EDITION
         )
