@@ -313,7 +313,7 @@ Les refus d'accès de la recherche ne sont pas à contourner. Reprendre les inci
 
 ### R1.1 — Requalifier le registre et les permissions
 
-- **Priorité / dépendances :** MUST / R0.9.
+- **Priorité / dépendances :** MUST / R0.9 pour réception finale. Développement et tests isolés indépendants autorisés dès le 2026-12-03 (accord explicite du porteur). R0.9-A : candidate logicielle CI verte 45379472032 ; R0.9-B : réception authentique locale toujours obligatoire. Aucun DONE, tag, activation ou contournement de gate par cette séparation. R1.2 peut avancer sur les contrats stabilisés de R1.1, sans réception prématurée.
 - **Périmètre :** registry/sources.yaml, core/registry.py, core/models/source.py, docs/sources.
 - **Directives :** examiner les neuf MUST et toutes les nouvelles candidates ; preuve URL/robots/CGU/licence/attribution/droits, date et empreinte. Séparer permission documentée et qualification opérationnelle ; `approved` juridique ne vaut pas opinion juridique inventée. Définir cadence de collecte, observation et publication distinctes ; quotas persistants par domaine et famille de source. Contrat nouveau = ADR/SPECS.
 - **Acceptation / tests :** source active sans preuve obligatoire rejetée selon contrat ; unknown n'est pas approved ; licence actuelle reliée au document applicable et exceptions. URLs non vérifiées explicitement marquées ; registry validé ; sources arrêtées consignées avec ADR et BLOCKER.
