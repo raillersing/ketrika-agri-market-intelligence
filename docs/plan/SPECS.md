@@ -2159,3 +2159,8 @@ Ce contrat autorise uniquement la préparation du raccordement ; il ne certifie 
 - Vérifier l'inventaire borné des fichiers (six artefacts, trois reçus d'acquisition, un manifeste ; `validation.json` historique facultatif non probant). Recalculer les empreintes du paquet sur les octets ; vérifier avec `validate_manifest` sans dérogation. Le rapport de corpus doit référencer le SHA-256 du paquet, en plus de la liaison de preuve existante.
 - Ce raccordement partiel expose une mesure de corpus authentique indépendante. Les critères provenance, llm_gold et rebuild en mode externe restent explicitement non reçus jusqu'au raccordement du producteur SQL/Bronze isolé et de ses reçus de reconstruction. Le gate global ne peut donc pas devenir vert sur la seule preuve documentaire. Aucun changement aux seuils ou aux règles du mode historique.
 - Le CLI de diagnostic `python -m ketrika.core.external_corpus --root ... --external-root ... --external-corpus ...` est readonly, sans écriture dans le paquet, sans SQL ni réseau ; son résultat ne constitue pas une preuve R0 complète. Toute autre édition exige un contrat et une référence versionnée distincts.
+
+
+### 29. Diagnostic documentaire R1.1 (2026-12-03)
+
+Inventaire readonly par source des lacunes déclaratives : URL non vérifiée ou sans date, CGU sans URL/date/SHA-256 syntaxiquement valide, robots sans date, licence non renseignée, redistribution inconnue, revue juridique pending/rejected, cadences distinctes absentes. Le diagnostic ne certifie jamais les droits ou les octets distants, ne change pas les statuts et ne déclenche pas de collecte. Une liste vide signifie seulement aucune lacune déclarative détectée. Le contrôle opérationnel et la preuve primaire restent requis avant réception R1.1.
