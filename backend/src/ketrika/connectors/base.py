@@ -38,6 +38,8 @@ class RawArtifact:
     url: str
     is_new: bool  # False if sha256 already known (no re-parse needed)
     published_at: datetime | None = None
+    http_etag: str | None = field(default=None, compare=False)
+    http_last_modified: str | None = field(default=None, compare=False)
 
 
 class RecordBase(BaseModel):
@@ -123,6 +125,8 @@ class RunContext:
             url=artifact.url,
             is_new=artifact.is_new,
             published_at=item.published_at,
+            http_etag=resp.etag,
+            http_last_modified=resp.last_modified,
         )
 
 
