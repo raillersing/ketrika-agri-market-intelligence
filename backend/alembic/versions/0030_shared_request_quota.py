@@ -17,6 +17,8 @@ def upgrade() -> None:
             CHECK (cardinality(accepted_at) BETWEEN 1 AND 60)
         );
         CREATE INDEX request_quota_expiry ON auth.request_quota (last_accepted);
+        REVOKE ALL ON auth.request_quota FROM PUBLIC, copilot_ro, ketrika_app;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON auth.request_quota TO ketrika_app;
     """)
 
 
