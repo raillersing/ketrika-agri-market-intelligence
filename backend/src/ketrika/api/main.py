@@ -17,7 +17,7 @@ from ketrika.api.errors import (
     problem_exception_handler,
     validation_exception_handler,
 )
-from ketrika.api.rate_limit import RateLimitMiddleware
+from ketrika.api.rate_limit import RateLimitMiddleware, rate_limiter
 from ketrika.api.routers import (
     admin,
     alerts,
@@ -39,6 +39,7 @@ from ketrika.api.routers import (
     trade,
     weather,
 )
+from ketrika.api.shared_rate_limit import PostgresRateLimiter
 from ketrika.core.bronze import check_s3_connection
 from ketrika.core.db import check_db_connection, get_session
 from ketrika.core.settings import get_settings
@@ -85,7 +86,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.add_middleware(RateLimitMiddleware)
+app.add_middleware(
+    RateLimitMiddleware,
+    limiter=PostgresRateLimiter() if settings.app_env == "prod" else rate_limiter,
+)
 
 
 @app.middleware("http")
