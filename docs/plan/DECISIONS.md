@@ -1,3 +1,10 @@
+## ADR — 2026-12-03 — Développement indépendant R1 et inventaire des preuves de droits
+
+- Décision approuvée par le porteur : distinguer R0.9-A (candidate logicielle) et R0.9-B (réception locale obligatoire). Développement R1 isolé autorisé ; aucune promotion DONE, publication, activation ni dérogation aux gates.
+- Premier incrément R1.1 : inventaire readonly des déclarations et lacunes du registre. Une empreinte de CGU valide syntaxiquement ne prouve pas son contenu ; une déclaration approved ne vaut pas preuve juridique ni collecte qualifiée.
+- Le diagnostic ne modifie aucun statut de source, ne déclenche aucune requête réseau, ne collecte aucun document et ne change pas les permissions d'accès. Tout raccordement bloquant au runtime fera l'objet d'un contrat et de tests séparés.
+- Réception : tests positifs/négatifs du diagnostic, validation complète du registre et CI avant fusion. R1.1 demeure IN_PROGRESS.
+
 ## ADR-176 | 2026-11-19 | Contrat retenu avant code | R0.9, paquet de preuves authentiques externe et qualification en lecture seule
 
 - **Contexte :** R0.8 a une réception bornée sur deux archives officielles WB (2026-09-28 / 2026-10-05), avec 60 cellules annotées, 81 révisions et 82 lignes courantes. Le corpus officiel est conservé hors du checkout et le passage R0.9 reste IN_PROGRESS. `core.qualify` n'interroge aujourd'hui que `backend/tests/corpus-manifest.json` ; les CI synthétiques ne prouvent pas l'identité d'un paquet authentique externe.
