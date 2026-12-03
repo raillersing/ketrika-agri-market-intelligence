@@ -1,5 +1,6 @@
 """Real isolated PostgreSQL quota checks across independent limiter instances."""
 
+import hashlib
 import os
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
@@ -29,8 +30,6 @@ def test_shared_quota_concurrent_admission() -> None:
 @pytest.mark.integration
 def test_expired_shared_quota_is_released() -> None:
     validate_environment(os.environ)
-    import hashlib
-
     key = f"test:{uuid4().hex}"
     limiter = PostgresRateLimiter()
     assert limiter.check(key, limit=1)[0]
