@@ -6,7 +6,12 @@ import httpx
 import pytest
 
 from ketrika.connectors.base import RunContext
-from ketrika.connectors.discovery import CatalogDiscoveryEngine, DiscoveryStatus
+from ketrika.connectors.discovery import (
+    CatalogDiscoveryEngine,
+    DiscoveryResult,
+    DiscoveryStatus,
+    classify_ingestion_outcome,
+)
 from ketrika.connectors.instat_nipc import InstatNipcConnector
 from ketrika.core.http import FetchResult, PoliteHttpClient
 from ketrika.core.http_budget import MemoryBudgetBackend
@@ -59,8 +64,6 @@ def test_catalog_redirect_cannot_escape_allowlist(monkeypatch: pytest.MonkeyPatc
 
 
 def test_instat_empty_catalog_does_not_invent_sample(monkeypatch: pytest.MonkeyPatch) -> None:
-    from ketrika.connectors.discovery import DiscoveryResult
-
     monkeypatch.setattr(
         CatalogDiscoveryEngine,
         "discover_html_editions",
@@ -74,3 +77,22 @@ def test_instat_empty_catalog_does_not_invent_sample(monkeypatch: pytest.MonkeyP
     context = RunContext(source_id="instat_nipc", http_client=Mock())
     with pytest.raises(PolicyStop, match="instat_catalog_no_verified_editions"):
         list(InstatNipcConnector().discover(context))
+
+
+def test_empty_catalog_is_not_confirmed_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "ketrika.connectors.discovery.validate_candidate_url", lambda url, **kwargs: url
+    )
+    client = Mock()
+    client.get.return_value = FetchResult(
+        url="https://example.org/catalog",
+        status_code=200,
+        content=b"<html></html>",
+        text="<html></html>",
+        headers={},
+    )
+    result = CatalogDiscoveryEngine("test", http_client=client).discover_html_editions(
+        "https://example.org/catalog", r"\.csv$"
+    )
+    assert result.status == DiscoveryStatus.EMPTY_PARSING
+    assert classify_ingestion_outcome(result) == "empty_parsing"
