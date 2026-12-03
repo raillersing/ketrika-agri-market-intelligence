@@ -113,9 +113,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         client_key = self._extract_client_key(request)
         try:
-            allowed, remaining, retry_after = await run_in_threadpool(
-                self.limiter.check, client_key
-            )
+            allowed, remaining, retry_after = await run_in_threadpool(self.limiter.check, client_key)
         except SQLAlchemyError:
             return JSONResponse(
                 status_code=503,
