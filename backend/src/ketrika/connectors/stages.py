@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -40,7 +41,9 @@ class _OfflineHttpClient(PoliteHttpClient):
     def _execute_request(self, method: str, url: str, *args: Any, **kwargs: Any) -> Any:
         raise OfflineError(url)
 
-    def fetch_robots_txt(self, domain: str) -> None:
+    def fetch_robots_txt(
+        self, domain: str, allowed_domains: Sequence[str] | None = None
+    ) -> None:
         raise OfflineError(domain)
 
 
@@ -119,6 +122,7 @@ def collect_connector_bronze(
         run = bind_running_run(session, durable_run)
     ctx.run_id = run.run_id
     artifacts: list[RawArtifact] = []
+    seen_references: set[uuid.UUID] = set()
     for item in connector.discover(ctx):
         raw = connector.fetch(item, ctx)
         reference, is_new = record_bronze_artifact(
@@ -131,6 +135,11 @@ def collect_connector_bronze(
             raw.mime_type,
         ):
             raise ValueError("bronze_reference_mismatch")
+        run.n_fetched += 1
+        run.n_new_artifacts += int(is_new)
+        if reference.source_record_id in seen_references:
+            continue
+        seen_references.add(reference.source_record_id)
         artifacts.append(
             replace(
                 raw,
@@ -138,10 +147,10 @@ def collect_connector_bronze(
                 is_new=is_new,
                 url=reference.source_url,
                 published_at=reference.published_at,
+                http_etag=None,
+                http_last_modified=None,
             )
         )
-        run.n_fetched += 1
-        run.n_new_artifacts += int(is_new)
     session.flush()
     return BronzeBatch(connector.source_id, run.run_id, connector.parser_version, tuple(artifacts))
 
