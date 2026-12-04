@@ -88,9 +88,7 @@ class CatalogDiscoveryEngine:
         self.max_pages = min(max(1, max_pages), self.MAX_PAGES_LIMIT)
         self.allow_loopback = allow_loopback
 
-    def _fetch_catalog(
-        self, url: str, etag: str | None, last_modified: str | None
-    ) -> FetchResult:
+    def _fetch_catalog(self, url: str, etag: str | None, last_modified: str | None) -> FetchResult:
         """A catalogue validator alone cannot restore its prior edition inventory."""
         kwargs: dict[str, Any] = {"etag": etag, "last_modified": last_modified}
         if self.allowed_domains is not None:
