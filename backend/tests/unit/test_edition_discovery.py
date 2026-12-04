@@ -189,9 +189,9 @@ def test_html_discovery_bounded_pagination(httpserver: HTTPServer) -> None:
 
 def test_html_discovery_handles_304_not_modified(httpserver: HTTPServer) -> None:
     """Without a stored catalogue, a 304 must trigger a full fetch."""
-    httpserver.expect_ordered_request("/catalog", headers={"If-None-Match": '"etag-v1"'}).respond_with_data(
-        "", status=304, headers={"ETag": '"etag-v1"'}
-    )
+    httpserver.expect_ordered_request(
+        "/catalog", headers={"If-None-Match": '"etag-v1"'}
+    ).respond_with_data("", status=304, headers={"ETag": '"etag-v1"'})
     httpserver.expect_ordered_request("/catalog").respond_with_data(
         '<a href="/bulletins/edition.pdf">Edition</a>', content_type="text/html"
     )
