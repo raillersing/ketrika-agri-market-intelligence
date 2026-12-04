@@ -57,9 +57,7 @@ def test_catalog_redirect_cannot_escape_allowlist(monkeypatch: pytest.MonkeyPatc
         sleep=lambda _: None,
     ) as client:
         with pytest.raises(PolicyStop, match="http_domain_not_allowed"):
-            client.get(
-                "https://allowed.example.org/feed", allowed_domains=["allowed.example.org"]
-            )
+            client.get("https://allowed.example.org/feed", allowed_domains=["allowed.example.org"])
     assert requests == ["https://allowed.example.org/feed"]
 
 
