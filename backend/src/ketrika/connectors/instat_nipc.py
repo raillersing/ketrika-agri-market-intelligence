@@ -16,6 +16,7 @@ import logging
 import re
 from collections.abc import Iterable
 from datetime import date, datetime
+from math import isfinite
 from typing import Any, ClassVar
 
 import openpyxl
@@ -277,6 +278,9 @@ def _parse_table_grid(
             continue
 
         year, month = parsed_my
+        if not (1 <= year <= 9999 and 1 <= month <= 12):
+            issues.append({"kind": "invalid_period", "sheet": sheet_name, "row_index": row_num})
+            continue
         last_day = calendar.monthrange(year, month)[1]
         period_start = date(year, month, 1)
         period_end = date(year, month, last_day)
@@ -295,7 +299,15 @@ def _parse_table_grid(
             try:
                 clean_num_str = clean_val_str.replace(" ", "").replace(",", ".")
                 val = float(clean_num_str)
-                if val <= 0.0:
+                if not isfinite(val) or val <= 0.0:
+                    issues.append(
+                        {
+                            "kind": "invalid_index_value",
+                            "sheet": sheet_name,
+                            "row_index": row_num,
+                            "col_index": col_idx,
+                        }
+                    )
                     continue
 
                 rec = CpiRecord(
@@ -338,7 +350,7 @@ class InstatNipcConnector:
     """Connector for INSTAT Madagascar Consumer Price Index (NIPC) tables."""
 
     source_id: ClassVar[str] = "instat_nipc"
-    parser_version: ClassVar[str] = "1.1.0"
+    parser_version: ClassVar[str] = "1.1.1"
 
     def discover(self, ctx: RunContext) -> Iterable[DiscoveredItem]:
         """Discover NIPC file targets via official catalog discovery or explicit targets."""
@@ -465,8 +477,13 @@ class InstatNipcConnector:
                         continue
                     sheet_recs, sheet_issues = _parse_table_grid(grid, sheet_name=ws.title)
                     all_records.extend(sheet_recs)
-                    if not sheet_recs and sheet_issues:
-                        all_issues.extend(sheet_issues)
+                    all_issues.extend(
+                        issue for issue in sheet_issues if issue["kind"] != "header_not_found"
+                    )
+                    if not sheet_recs:
+                        all_issues.extend(
+                            issue for issue in sheet_issues if issue["kind"] == "header_not_found"
+                        )
             except Exception as exc:
                 return ParseResult(
                     records=[],
@@ -497,4 +514,8 @@ class InstatNipcConnector:
                 parser_version=self.parser_version,
             )
 
-        return ParseResult(records=all_records, issues=[], parser_version=self.parser_version)
+        return ParseResult(
+            records=all_records,
+            issues=[issue for issue in all_issues if issue["kind"] != "header_not_found"],
+            parser_version=self.parser_version,
+        )
