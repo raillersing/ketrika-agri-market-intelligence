@@ -34,3 +34,8 @@
 - **Échantillons & Corpus CC-R :** 13 publications versionnées sous `backend/tests/fixtures/mincc_ppn/` (10 historiques tabulaires/communiqués + 2 éditions CC-R FR/MG + 1 communiqué sans prix), golden sets sous `backend/tests/golden/mincc_ppn/` (dont `mincc_authentic.expected.json` de 36 valeurs).
 - **Statut et incidents :** Actif (`status: active`). Qualifié R1.5.
 
+
+
+### Correctif candidat R1.5 — 2026-12-04
+
+Période d'observation explicite et valide obligatoire ; aucune période par défaut ni reprise d'une date de publication isolée. Une quantité physique seule ne prouve pas un approvisionnement suffisant. Les expressions de pénurie priment sur les mots inclus positifs (tsy ampy, insuffisant). L'inventaire historique est réservé au mode offline explicite ; échec ou catalogue vide n'est pas un succès. Les réponses HTTP sans représentation exploitable ne sont pas archivées comme HTML ; les PDF exigent un traitement dédié, non reçu dans ce lot. Parseur candidat 1.2.0. CI et compatibilité des rejeux existants à recevoir ; aucune collecte live ou qualification authentique revendiquée.
