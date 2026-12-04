@@ -188,9 +188,12 @@ def test_html_discovery_bounded_pagination(httpserver: HTTPServer) -> None:
 
 
 def test_html_discovery_handles_304_not_modified(httpserver: HTTPServer) -> None:
-    """Verify HTTP 304 response results in DiscoveryStatus.NO_NEW_EDITION."""
-    httpserver.expect_request("/catalog", headers={"If-None-Match": '"etag-v1"'}).respond_with_data(
+    """Without a stored catalogue, a 304 must trigger a full fetch."""
+    httpserver.expect_ordered_request("/catalog", headers={"If-None-Match": '"etag-v1"'}).respond_with_data(
         "", status=304, headers={"ETag": '"etag-v1"'}
+    )
+    httpserver.expect_ordered_request("/catalog").respond_with_data(
+        '<a href="/bulletins/edition.pdf">Edition</a>', content_type="text/html"
     )
 
     policy = PolicyEngine()
@@ -207,10 +210,12 @@ def test_html_discovery_handles_304_not_modified(httpserver: HTTPServer) -> None
         etag='"etag-v1"',
     )
 
-    assert result.status == DiscoveryStatus.NO_NEW_EDITION
+    assert result.status == DiscoveryStatus.NEW_EDITIONS_AVAILABLE
     assert result.pages_scanned == 1
-    assert len(result.editions) == 0
-    assert result.unchanged_editions_count == 1
+    assert len(result.editions) == 1
+    assert result.editions[0].url == httpserver.url_for("/bulletins/edition.pdf")
+    assert result.unchanged_editions_count == 0
+    httpserver.check_assertions()
 
 
 def test_rss_feed_discovery(httpserver: HTTPServer) -> None:
