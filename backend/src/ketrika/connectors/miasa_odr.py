@@ -5,7 +5,6 @@ from __future__ import annotations
 import calendar
 import hashlib
 import io
-import logging
 import re
 from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime
@@ -21,16 +20,14 @@ from ketrika.connectors.base import (
     RawArtifact,
     RunContext,
 )
-from ketrika.connectors.discovery import CatalogDiscoveryEngine
+from ketrika.connectors.discovery import CatalogDiscoveryEngine, DiscoveryStatus
 from ketrika.connectors.records import PriceRecord, RecordBase
+from ketrika.core.policy import PolicyStop
 from ketrika.core.registry import find_repo_root
 from ketrika.extraction.llm.base import LLMPart
 from ketrika.extraction.llm.replay import ReplayClient
 from ketrika.extraction.pdf import extract_pdf_pages, is_scanned_pdf
 from ketrika.extraction.reconcile import reconcile_records
-
-logger = logging.getLogger(__name__)
-
 
 class OdrPriceItem(BaseModel):
     """Pydantic model representing an extracted price item by LLM."""
@@ -88,7 +85,9 @@ def _parse_bulletin_metadata(full_text: str) -> tuple[int | None, date | None, d
     if period_match:
         m_name = period_match.group(1).lower()
         year = int(period_match.group(2))
-        month = MONTH_MAP.get(m_name, 1)
+        month = MONTH_MAP.get(m_name)
+        if month is None or not 1 <= year <= 9999:
+            return bulletin_num, None, None
         last_day = calendar.monthrange(year, month)[1]
         period_start = date(year, month, 1)
         period_end = date(year, month, last_day)
@@ -103,7 +102,7 @@ class MiasaOdrConnector(Connector):
     """Connector for official Ministry of Agriculture (MiASA) / Observatoire du Riz bulletins."""
 
     source_id: ClassVar[str] = "miasa_odr"
-    parser_version: ClassVar[str] = "1.1.0"
+    parser_version: ClassVar[str] = "1.2.0"
     dual_extraction: bool = True
 
     def __init__(self, dual_extraction: bool = True) -> None:
@@ -161,72 +160,30 @@ class MiasaOdrConnector(Connector):
             re.IGNORECASE,
         )
 
-        try:
-            discovery_res = engine.discover_html_editions(
-                start_url=catalog_url,
-                link_pattern=odr_link_pattern,
-            )
-            if discovery_res.editions:
-                for edition in discovery_res.editions:
-                    ed_match = re.search(r"bulletin[-_]?(\d+)", edition.url, re.IGNORECASE)
-                    ed_id = (
-                        ed_match.group(1) if ed_match else (edition.edition_identifier or "unknown")
-                    )
-                    hints = dict(
-                        edition.hints,
-                        parent_url=edition.parent_url,
-                        publisher="MiASA/ODR",
-                        format="pdf",
-                        edition=ed_id,
-                    )
-                    yield DiscoveredItem(
-                        url=edition.url,
-                        partition_key=f"odr_bulletin_{ed_id}",
-                        published_at=edition.published_at,
-                        hints=hints,
-                    )
-                return
-        except Exception as exc:
-            logger.warning("Catalog discovery failed on %s: %s", catalog_url, exc)
+        discovery_res = engine.discover_html_editions(
+            start_url=catalog_url,
+            link_pattern=odr_link_pattern,
+        )
+        if discovery_res.status == DiscoveryStatus.DISCOVERY_FAILED:
+            raise PolicyStop("odr_catalog_discovery_failed")
+        if not discovery_res.editions:
+            raise PolicyStop("odr_catalog_no_verified_editions")
 
-        # 3. Fallback baseline historical catalog
-        logger.info("Falling back to standard baseline ODR catalog editions")
-        catalog = [
-            DiscoveredItem(
-                url="http://www.agriculture.gov.mg/odr/bulletin_850.pdf",
-                partition_key="odr_bulletin_850",
-                published_at=datetime(2024, 1, 22, 8, 0, tzinfo=UTC),
-                hints={
-                    "edition": "850",
-                    "period": "2024-01",
-                    "publisher": "MiASA/ODR",
-                    "format": "pdf",
-                },
-            ),
-            DiscoveredItem(
-                url="http://www.agriculture.gov.mg/odr/bulletin_710.pdf",
-                partition_key="odr_bulletin_710",
-                published_at=datetime(2021, 10, 25, 8, 0, tzinfo=UTC),
-                hints={
-                    "edition": "710",
-                    "period": "2021-10",
-                    "publisher": "MiASA/ODR",
-                    "format": "pdf",
-                },
-            ),
-            DiscoveredItem(
-                url="http://www.agriculture.gov.mg/odr/bulletin_520.pdf",
-                partition_key="odr_bulletin_520",
-                published_at=datetime(2018, 5, 20, 8, 0, tzinfo=UTC),
-                hints={
-                    "edition": "520",
-                    "period": "2018-05",
-                    "publisher": "MiASA/ODR",
-                    "format": "pdf",
-                },
-            ),
-        ]
-        yield from catalog
+        for edition in discovery_res.editions:
+            ed_match = re.search(r"bulletin[-_]?(\d+)", edition.url, re.IGNORECASE)
+            ed_id = ed_match.group(1) if ed_match else (edition.edition_identifier or "unknown")
+            yield DiscoveredItem(
+                url=edition.url,
+                partition_key=f"odr_bulletin_{ed_id}",
+                published_at=edition.published_at,
+                hints=dict(
+                    edition.hints,
+                    parent_url=edition.parent_url,
+                    publisher="MiASA/ODR",
+                    format="pdf",
+                    edition=ed_id,
+                ),
+            )
 
     def fetch(self, item: DiscoveredItem, ctx: RunContext) -> RawArtifact:
         """Fetch ODR bulletin PDF artifact and store in Bronze."""
@@ -297,13 +254,6 @@ class MiasaOdrConnector(Connector):
         full_text = "\n".join(p.text for p in pages)
         bulletin_num, p_start, p_end = _parse_bulletin_metadata(full_text)
 
-        # Fallback to publication month if period wasn't extracted from text
-        if p_start is None or p_end is None:
-            pub_date = artifact.published_at.date() if artifact.published_at else date.today()
-            last_day = calendar.monthrange(pub_date.year, pub_date.month)[1]
-            p_start = date(pub_date.year, pub_date.month, 1)
-            p_end = date(pub_date.year, pub_date.month, last_day)
-
         page_texts: dict[int, str] = {p.page_num: p.text for p in pages}
 
         # 2. Deterministic Extraction
@@ -328,6 +278,8 @@ class MiasaOdrConnector(Connector):
                         or "collecte" in hdr_joined
                     ):
                         recognized_tables_count += 1
+                        if p_start is None or p_end is None:
+                            continue
                         for row in table[1:]:
                             if len(row) < 2:
                                 continue
@@ -388,6 +340,8 @@ class MiasaOdrConnector(Connector):
                     # Wholesale table
                     elif "gros" in hdr_joined:
                         recognized_tables_count += 1
+                        if p_start is None or p_end is None:
+                            continue
                         self._parse_variety_table(
                             table=table,
                             actor_level="wholesale",
@@ -401,6 +355,8 @@ class MiasaOdrConnector(Connector):
                     # Retail table
                     elif "détail" in hdr_joined or "consommation" in hdr_joined:
                         recognized_tables_count += 1
+                        if p_start is None or p_end is None:
+                            continue
                         self._parse_variety_table(
                             table=table,
                             actor_level="retail",
@@ -421,6 +377,13 @@ class MiasaOdrConnector(Connector):
                         "detail": "ODR recognized tables (producer/wholesale/retail) not found: layout or schema drift detected",
                     }
                 ],
+                parser_version=self.parser_version,
+            )
+
+        if p_start is None or p_end is None:
+            return ParseResult(
+                records=[],
+                issues=[{"kind": "observation_period_unverified"}],
                 parser_version=self.parser_version,
             )
 
