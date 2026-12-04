@@ -18,8 +18,9 @@ from ketrika.connectors.base import (
     RawArtifact,
     RunContext,
 )
-from ketrika.connectors.discovery import CatalogDiscoveryEngine
+from ketrika.connectors.discovery import CatalogDiscoveryEngine, DiscoveryStatus
 from ketrika.connectors.records import PriceRecord, RecordBase, StockRecord
+from ketrika.core.policy import PolicyStop
 from ketrika.core.registry import find_repo_root
 from ketrika.extraction.evidence import verify_evidence
 from ketrika.extraction.html import extract_html_content
@@ -107,16 +108,16 @@ def _parse_numeric(val_str: str) -> float | None:
 def _map_stock_status(val: str) -> str:
     """Map French or Malagasy stock status description to ordinal enum: sufficient | tight | shortage | unknown."""
     lower = val.lower().strip()
+    if any(k in lower for k in ("rupture", "banga", "tsy ampy", "manahirana", "insuffisant")):
+        return "shortage"
+    if any(k in lower for k in ("tendu", "fahasahiranana", "sahirana")):
+        return "tight"
     if any(k in lower for k in ("suffisant", "normal", "ampy", "tsara")):
         return "sufficient"
-    elif any(k in lower for k in ("tendu", "fahasahiranana", "sahirana")):
-        return "tight"
-    elif any(k in lower for k in ("rupture", "banga", "tsy ampy", "manahirana")):
-        return "shortage"
     return "unknown"
 
 
-def _extract_metadata(text: str) -> tuple[str, date, date]:
+def _extract_metadata(text: str) -> tuple[str, date | None, date | None]:
     """Extract region and observation period from document text."""
     # Region detection
     region = "Madagascar"
@@ -153,18 +154,15 @@ def _extract_metadata(text: str) -> tuple[str, date, date]:
     # Date period detection (e.g. "du 2024-02-01 au 2024-02-07")
     date_match = re.search(r"(\d{4}-\d{2}-\d{2})\s+au\s+(\d{4}-\d{2}-\d{2})", text)
     if date_match:
-        period_start = date.fromisoformat(date_match.group(1))
-        period_end = date.fromisoformat(date_match.group(2))
+        try:
+            period_start = date.fromisoformat(date_match.group(1))
+            period_end = date.fromisoformat(date_match.group(2))
+        except ValueError:
+            return region, None, None
+        if period_end < period_start:
+            return region, None, None
     else:
-        # Fallback to single date or default
-        single_date = re.search(r"(\d{4}-\d{2}-\d{2})", text)
-        if single_date:
-            d = date.fromisoformat(single_date.group(1))
-            period_start = d
-            period_end = d
-        else:
-            period_start = date(2024, 2, 1)
-            period_end = date(2024, 2, 7)
+        return region, None, None
 
     return region, period_start, period_end
 
@@ -173,7 +171,7 @@ class MinccPpnConnector(Connector):
     """Connector for Ministry of Commerce (MinCC) / DRCC regional PPN prices and warehouse stocks."""
 
     source_id: ClassVar[str] = "mincc_ppn"
-    parser_version: ClassVar[str] = "1.1.0"
+    parser_version: ClassVar[str] = "1.2.0"
 
     def discover(self, ctx: RunContext) -> Iterable[DiscoveredItem]:
         """Discover available regional MinCC publications via dynamic catalog discovery or explicit targets."""
@@ -222,10 +220,15 @@ class MinccPpnConnector(Connector):
                 start_url=target_cat_url,
                 link_pattern=r"/ppn/.*(?:\.html|\.pdf)",
             )
+            if discovery_res.status == DiscoveryStatus.DISCOVERY_FAILED:
+                raise PolicyStop("mincc_catalog_discovery_failed")
+            if not discovery_res.editions:
+                raise PolicyStop("mincc_catalog_no_verified_editions")
             for edition in discovery_res.editions:
                 slug = Path(edition.url).stem
                 hints = {
                     "publisher": "MinCC/DRCC",
+                    "parent_url": edition.parent_url,
                     "format": "html" if ".html" in edition.url else "pdf",
                 }
                 if edition.title:
@@ -238,7 +241,10 @@ class MinccPpnConnector(Connector):
                 )
             return
 
-        # 3. Static historical publications fallback
+        if not ctx.offline:
+            raise PolicyStop("mincc_catalog_client_required")
+
+        # 3. Historical fixture inventory, only in explicit offline mode
         publications = [
             ("mincc_pub_01_analamanga_html", datetime(2024, 2, 5, 8, 0, tzinfo=UTC), "Analamanga"),
             ("mincc_pub_02_atsinanana_html", datetime(2024, 2, 6, 8, 0, tzinfo=UTC), "Atsinanana"),
@@ -284,7 +290,7 @@ class MinccPpnConnector(Connector):
         """Fetch document into Bronze storage respecting polite rate limits."""
         content_bytes: bytes
 
-        if ctx.offline or ctx.http_client is None:
+        if ctx.offline:
             root = find_repo_root()
             base_dir = root / "backend" if (root / "backend").exists() else root
             fixture_path = (
@@ -294,11 +300,9 @@ class MinccPpnConnector(Connector):
                 raise FileNotFoundError(f"Offline fixture not found at {fixture_path}")
             content_bytes = fixture_path.read_bytes()
         else:
-            client = ctx.http_client
-            if client is None:
-                raise RuntimeError("PoliteHttpClient is required when not in offline mode")
-            resp = client.get(item.url)
-            content_bytes = resp.content
+            if item.hints.get("format") == "pdf" or item.url.lower().split("?")[0].endswith(".pdf"):
+                raise PolicyStop("mincc_pdf_requires_review")
+            return ctx.fetch_and_store(item, mime_type="text/html")
 
         content_sha256 = hashlib.sha256(content_bytes).hexdigest()
         now = datetime.now(UTC)
@@ -333,6 +337,15 @@ class MinccPpnConnector(Connector):
         html_content = extract_html_content(content_bytes)
 
         region, period_start, period_end = _extract_metadata(html_content.text)
+        if period_start is None or period_end is None:
+            return ParseResult(
+                records=[],
+                issues=[
+                    {"kind": "observation_period_unverified"},
+                    {"kind": "no_observations_found"},
+                ],
+                parser_version=self.parser_version,
+            )
 
         records: list[RecordBase] = []
         issues: list[dict[str, Any]] = []
@@ -524,8 +537,8 @@ class MinccPpnConnector(Connector):
                         if stat_raw:
                             stock_status = _map_stock_status(stat_raw)
                         elif stock_val is not None:
-                            # Physical quantity specified in tabular format without explicit status
-                            stock_status = "sufficient"
+                            # A measured quantity alone does not establish adequacy.
+                            stock_status = "unknown"
 
                         # Strict stock rule: do NOT emit a stock record on pure silence (no volume, no status)
                         if stock_raw or stock_status:
