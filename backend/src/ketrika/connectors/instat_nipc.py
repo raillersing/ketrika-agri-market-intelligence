@@ -12,7 +12,6 @@ from __future__ import annotations
 import calendar
 import csv
 import io
-import logging
 import re
 from collections.abc import Iterable
 from datetime import date, datetime
@@ -22,10 +21,9 @@ import openpyxl
 from openpyxl.worksheet.worksheet import Worksheet
 
 from ketrika.connectors.base import DiscoveredItem, ParseResult, RawArtifact, RunContext
-from ketrika.connectors.discovery import CatalogDiscoveryEngine
+from ketrika.connectors.discovery import CatalogDiscoveryEngine, DiscoveryStatus
 from ketrika.connectors.records import CpiRecord
-
-logger = logging.getLogger(__name__)
+from ketrika.core.policy import PolicyStop
 
 INSTAT_CATALOG_URL = "https://www.instat.mg/statistiques/prix-a-la-consommation"
 INSTAT_NIPC_URL = "https://www.instat.mg/statistiques/prix-a-la-consommation/nipc_sample.xlsx"
@@ -395,41 +393,32 @@ class InstatNipcConnector:
             re.IGNORECASE,
         )
 
-        try:
-            discovery_res = engine.discover_html_editions(
-                start_url=catalog_url,
-                link_pattern=nipc_link_pattern,
-            )
-            if discovery_res.editions:
-                for edition in discovery_res.editions:
-                    fmt = (
-                        "xlsx"
-                        if edition.url.endswith(".xlsx")
-                        else ("xls" if edition.url.endswith(".xls") else "csv")
-                    )
-                    hints = dict(
-                        edition.hints,
-                        parent_url=edition.parent_url,
-                        publisher="INSTAT",
-                        format=fmt,
-                    )
-                    yield DiscoveredItem(
-                        url=edition.url,
-                        partition_key="nipc_national",
-                        published_at=edition.published_at,
-                        hints=hints,
-                    )
-                return
-        except Exception as exc:
-            logger.warning("Catalog discovery failed on %s: %s", catalog_url, exc)
-
-        # Fallback to configured default entrypoint
-        logger.info("Falling back to standard INSTAT NIPC URL: %s", INSTAT_NIPC_URL)
-        yield DiscoveredItem(
-            url=INSTAT_NIPC_URL,
-            partition_key="nipc_national",
-            hints={"publisher": "INSTAT", "format": "xlsx", "fallback": "true"},
+        discovery_res = engine.discover_html_editions(
+            start_url=catalog_url,
+            link_pattern=nipc_link_pattern,
         )
+        if discovery_res.status == DiscoveryStatus.DISCOVERY_FAILED:
+            raise PolicyStop("instat_catalog_discovery_failed")
+        if not discovery_res.editions:
+            raise PolicyStop("instat_catalog_no_verified_editions")
+
+        for edition in discovery_res.editions:
+            fmt = (
+                "xlsx"
+                if edition.url.endswith(".xlsx")
+                else ("xls" if edition.url.endswith(".xls") else "csv")
+            )
+            yield DiscoveredItem(
+                url=edition.url,
+                partition_key="nipc_national",
+                published_at=edition.published_at,
+                hints=dict(
+                    edition.hints,
+                    parent_url=edition.parent_url,
+                    publisher="INSTAT",
+                    format=fmt,
+                ),
+            )
 
     def fetch(self, item: DiscoveredItem, ctx: RunContext) -> RawArtifact:
         """Fetch NIPC file (Excel or CSV) and store into Bronze layer."""

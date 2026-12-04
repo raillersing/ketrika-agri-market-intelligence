@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -136,11 +136,16 @@ class PoliteHttpClient:
     def __exit__(self, *args: Any) -> None:
         self.close()
 
-    def fetch_robots_txt(self, domain: str) -> None:
+    def fetch_robots_txt(self, domain: str, allowed_domains: Sequence[str] | None = None) -> None:
         origin = canonical_origin(domain if "://" in domain else "https://" + domain)
         if self.policy.has_robots_txt(origin):
             return
-        response = self._execute_request("GET", origin + "/robots.txt", _robots=self._robots_token)
+        response = self._execute_request(
+            "GET",
+            origin + "/robots.txt",
+            _robots=self._robots_token,
+            allowed_domains=allowed_domains,
+        )
         if response.status_code in (404, 410):
             content = "User-agent: *\nDisallow:\n"
         elif response.status_code == 200:
@@ -170,6 +175,7 @@ class PoliteHttpClient:
         if token is not None and token is not self._robots_token:
             raise PolicyStop("http_unsafe_request_options")
         robots = token is self._robots_token
+        allowed_domains = kwargs.pop("allowed_domains", None)
         if kwargs.pop("follow_redirects", False):
             raise PolicyStop("http_automatic_redirect_forbidden")
         if set(kwargs) - {"params", "timeout"}:
@@ -178,14 +184,19 @@ class PoliteHttpClient:
         if max_rps is not None and (not math.isfinite(max_rps) or max_rps <= 0):
             raise PolicyStop("http_invalid_rate")
         for hop in range(11):
-            validate_candidate_url(current, allow_loopback=self.allow_loopback)
+            validate_candidate_url(
+                current, allowed_domains=allowed_domains, allow_loopback=self.allow_loopback
+            )
             origin = canonical_origin(current)
             if self._stopped:
                 raise PolicyStop("http_source_disabled")
             self.policy.check_offline(current)
             self.budget.check(self.source_id, origin)
             if not robots:
-                self.fetch_robots_txt(origin)
+                if allowed_domains is None:
+                    self.fetch_robots_txt(origin)
+                else:
+                    self.fetch_robots_txt(origin, allowed_domains=allowed_domains)
                 self.policy.check_pre_fetch(current, max_rps=max_rps)
             domain = urlparse(current).hostname
             assert domain is not None
@@ -234,7 +245,9 @@ class PoliteHttpClient:
                 if hop == 10:
                     raise PolicyStop("http_redirect_limit_exceeded")
                 next_url = str(response.url.join(response.headers["location"]))
-                validate_candidate_url(next_url, allow_loopback=self.allow_loopback)
+                validate_candidate_url(
+                    next_url, allowed_domains=allowed_domains, allow_loopback=self.allow_loopback
+                )
                 current = next_url
                 kwargs.pop("params", None)
                 continue

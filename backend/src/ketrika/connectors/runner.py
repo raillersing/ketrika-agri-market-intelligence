@@ -106,6 +106,8 @@ def record_bronze_artifact(
         content_sha256=artifact.content_sha256,
         mime_type=artifact.mime_type,
         http_status=http_status,
+        http_etag=artifact.http_etag,
+        http_last_modified=artifact.http_last_modified,
         fetched_at=datetime.now(UTC),
         published_at=artifact.published_at,
         parser_version=parser_version,

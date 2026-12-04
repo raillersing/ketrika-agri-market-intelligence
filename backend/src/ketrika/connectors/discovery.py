@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from email.utils import parsedate_to_datetime
 from enum import StrEnum
 from typing import Any
 
@@ -87,6 +88,24 @@ class CatalogDiscoveryEngine:
         self.max_pages = min(max(1, max_pages), self.MAX_PAGES_LIMIT)
         self.allow_loopback = allow_loopback
 
+    def _fetch_catalog(self, url: str, etag: str | None, last_modified: str | None) -> FetchResult:
+        """A catalogue validator alone cannot restore its prior edition inventory."""
+        kwargs: dict[str, Any] = {"etag": etag, "last_modified": last_modified}
+        if self.allowed_domains is not None:
+            kwargs["allowed_domains"] = self.allowed_domains
+        response = self.http_client.get(url, **kwargs)
+        if response.is_not_modified and (etag or last_modified):
+            # No durable catalogue snapshot is available to this engine yet.
+            kwargs["etag"] = None
+            kwargs["last_modified"] = None
+            response = self.http_client.get(url, **kwargs)
+        validate_candidate_url(
+            response.url,
+            allowed_domains=self.allowed_domains,
+            allow_loopback=self.allow_loopback,
+        )
+        return response
+
     def discover_html_editions(
         self,
         start_url: str,
@@ -124,9 +143,7 @@ class CatalogDiscoveryEngine:
                 # Use conditional headers on start page if provided
                 fetch_etag = etag if pages_scanned == 1 else None
                 fetch_last_mod = last_modified if pages_scanned == 1 else None
-                resp: FetchResult = self.http_client.get(
-                    current_page_url, etag=fetch_etag, last_modified=fetch_last_mod
-                )
+                resp = self._fetch_catalog(current_page_url, fetch_etag, fetch_last_mod)
             except Exception as exc:
                 return DiscoveryResult(
                     status=DiscoveryStatus.DISCOVERY_FAILED,
@@ -138,14 +155,14 @@ class CatalogDiscoveryEngine:
 
             if resp.is_not_modified:
                 return DiscoveryResult(
-                    status=DiscoveryStatus.NO_NEW_EDITION,
+                    status=DiscoveryStatus.DISCOVERY_FAILED,
                     source_id=self.source_id,
                     catalog_url=start_url,
                     pages_scanned=pages_scanned,
-                    unchanged_editions_count=1,
+                    error="http_304_without_catalog_snapshot",
                 )
 
-            if resp.status_code >= 400:
+            if resp.status_code != 200:
                 return DiscoveryResult(
                     status=DiscoveryStatus.DISCOVERY_FAILED,
                     source_id=self.source_id,
@@ -163,7 +180,7 @@ class CatalogDiscoveryEngine:
                     continue
                 match = pattern.search(href)
                 if match:
-                    abs_url = urllib.parse.urljoin(current_page_url, href)
+                    abs_url = urllib.parse.urljoin(resp.url, href)
                     try:
                         valid_url = validate_candidate_url(
                             abs_url,
@@ -179,7 +196,7 @@ class CatalogDiscoveryEngine:
                         DiscoveredEdition(
                             url=valid_url,
                             source_id=self.source_id,
-                            parent_url=current_page_url,
+                            parent_url=resp.url,
                             title=link_text,
                             edition_identifier=edition_id,
                         )
@@ -217,7 +234,7 @@ class CatalogDiscoveryEngine:
         status = (
             DiscoveryStatus.NEW_EDITIONS_AVAILABLE
             if unique_editions
-            else DiscoveryStatus.NO_NEW_EDITION
+            else DiscoveryStatus.EMPTY_PARSING
         )
         return DiscoveryResult(
             status=status,
@@ -251,9 +268,7 @@ class CatalogDiscoveryEngine:
         )
 
         try:
-            resp: FetchResult = self.http_client.get(
-                feed_url, etag=etag, last_modified=last_modified
-            )
+            resp = self._fetch_catalog(feed_url, etag, last_modified)
         except Exception as exc:
             return DiscoveryResult(
                 status=DiscoveryStatus.DISCOVERY_FAILED,
@@ -265,14 +280,14 @@ class CatalogDiscoveryEngine:
 
         if resp.is_not_modified:
             return DiscoveryResult(
-                status=DiscoveryStatus.NO_NEW_EDITION,
+                status=DiscoveryStatus.DISCOVERY_FAILED,
                 source_id=self.source_id,
                 catalog_url=feed_url,
                 pages_scanned=1,
-                unchanged_editions_count=1,
+                error="http_304_without_catalog_snapshot",
             )
 
-        if resp.status_code >= 400:
+        if resp.status_code != 200:
             return DiscoveryResult(
                 status=DiscoveryStatus.DISCOVERY_FAILED,
                 source_id=self.source_id,
@@ -298,6 +313,11 @@ class CatalogDiscoveryEngine:
 
         for item in items:
             link_node = item.find("link")
+            if link_node is None:
+                for atom_link in item.findall("{http://www.w3.org/2005/Atom}link"):
+                    if atom_link.get("rel", "alternate") == "alternate":
+                        link_node = atom_link
+                        break
             link_href = ""
             if link_node is not None:
                 link_href = link_node.attrib.get("href") or link_node.text or ""
@@ -310,7 +330,7 @@ class CatalogDiscoveryEngine:
             if not link_href:
                 continue
 
-            abs_url = urllib.parse.urljoin(feed_url, link_href)
+            abs_url = urllib.parse.urljoin(resp.url, link_href)
             if pattern and not pattern.search(abs_url):
                 continue
 
@@ -333,25 +353,32 @@ class CatalogDiscoveryEngine:
                 pub_date_node = item.find("{http://www.w3.org/2005/Atom}updated")
             pub_date: datetime | None = None
             if pub_date_node is not None and pub_date_node.text:
-                from email.utils import parsedate_to_datetime
-
                 try:
-                    pub_date = parsedate_to_datetime(pub_date_node.text)
-                except Exception:
+                    pub_date = datetime.fromisoformat(pub_date_node.text)
+                except ValueError:
+                    try:
+                        pub_date = parsedate_to_datetime(pub_date_node.text)
+                    except (TypeError, ValueError, OverflowError):
+                        pub_date = None
+                if pub_date is not None and pub_date.utcoffset() is None:
                     pub_date = None
 
             editions.append(
                 DiscoveredEdition(
                     url=valid_url,
                     source_id=self.source_id,
-                    parent_url=feed_url,
+                    parent_url=resp.url,
                     title=title,
                     published_at=pub_date,
                 )
             )
 
+        unique: dict[str, DiscoveredEdition] = {}
+        for edition in editions:
+            unique.setdefault(edition.url, edition)
+        editions = list(unique.values())
         status = (
-            DiscoveryStatus.NEW_EDITIONS_AVAILABLE if editions else DiscoveryStatus.NO_NEW_EDITION
+            DiscoveryStatus.NEW_EDITIONS_AVAILABLE if editions else DiscoveryStatus.EMPTY_PARSING
         )
         return DiscoveryResult(
             status=status,
@@ -412,6 +439,8 @@ def classify_ingestion_outcome(
     """Classify connector execution into one of: 'no_new_edition', 'discovery_failed', 'empty_parsing', or 'success'."""
     if discovery_result.status == DiscoveryStatus.DISCOVERY_FAILED:
         return "discovery_failed"
+    if discovery_result.status == DiscoveryStatus.EMPTY_PARSING:
+        return "empty_parsing"
 
     if (
         discovery_result.status == DiscoveryStatus.NO_NEW_EDITION
