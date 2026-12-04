@@ -63,3 +63,8 @@
 - **Garanties de preuve et anti-hallucination (R1.4) :**
   - Refus mécanique d'une cellule voisine ou d'une ligne d'un autre district dans `verify_evidence` (`expected_location` grounding obligatoire quand la page liste des localités).
 - **Statut et incidents :** `active`. Tous les critères CC1–CC6 et CC-R / R1.4 validés.
+
+
+### Correctif candidat R1.4 — 2026-12-04
+
+Le catalogue dynamique ne revient plus aux trois URL historiques en cas d'échec ou d'inventaire vide. La période d'observation doit être reconnue dans le bulletin ; un mois inconnu ou une période absente déclenche une revue, sans déduction depuis la date de publication ou la date système. Version du parseur candidate : 1.2.0. Les entrées explicites de test et les archives existantes ne sont pas des preuves de collecte live. CI complète, compatibilité des rejeux et réception authentique restent à vérifier ; aucune source réactivée.
