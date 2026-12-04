@@ -136,9 +136,7 @@ class PoliteHttpClient:
     def __exit__(self, *args: Any) -> None:
         self.close()
 
-    def fetch_robots_txt(
-        self, domain: str, allowed_domains: Sequence[str] | None = None
-    ) -> None:
+    def fetch_robots_txt(self, domain: str, allowed_domains: Sequence[str] | None = None) -> None:
         origin = canonical_origin(domain if "://" in domain else "https://" + domain)
         if self.policy.has_robots_txt(origin):
             return
