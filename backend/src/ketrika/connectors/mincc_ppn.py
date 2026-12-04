@@ -302,7 +302,15 @@ class MinccPpnConnector(Connector):
         else:
             if item.hints.get("format") == "pdf" or item.url.lower().split("?")[0].endswith(".pdf"):
                 raise PolicyStop("mincc_pdf_requires_review")
-            return ctx.fetch_and_store(item, mime_type="text/html")
+            if ctx.http_client is None:
+                raise PolicyStop("mincc_catalog_client_required")
+            resp = ctx.http_client.get(item.url)
+            if resp.status_code != 200 or resp.is_not_modified or not resp.content:
+                raise PolicyStop("mincc_document_response_unusable")
+            mime = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+            if mime not in {"text/html", "application/xhtml+xml"} or resp.content.startswith(b"%PDF"):
+                raise PolicyStop("mincc_document_format_unverified")
+            content_bytes = resp.content
 
         content_sha256 = hashlib.sha256(content_bytes).hexdigest()
         now = datetime.now(UTC)
