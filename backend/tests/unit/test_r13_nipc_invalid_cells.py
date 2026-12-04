@@ -10,16 +10,16 @@ from ketrika.connectors.records import CpiRecord
 def test_partial_nipc_document_preserves_valid_records_and_reports_invalid_cells() -> None:
     bronze = Mock()
     bronze.get.return_value = (
-        "Base 2016 = 100\n"
-        "Mois,Indice General\n"
-        "2024-01,123.4\n"
-        "2024-13,125\n"
-        "2024-02,NaN\n"
-        "2024-03,inf\n"
-        "2024-04,0\n"
-        "2024-05,ND\n"
-        "2024-06,126.5\n"
-    ).encode()
+        b"Base 2016 = 100\n"
+        b"Mois,Indice General\n"
+        b"2024-01,123.4\n"
+        b"2024-13,125\n"
+        b"2024-02,NaN\n"
+        b"2024-03,inf\n"
+        b"2024-04,0\n"
+        b"2024-05,ND\n"
+        b"2024-06,126.5\n"
+    )
     result = InstatNipcConnector().parse(
         RawArtifact(
             source_record_id="test",
