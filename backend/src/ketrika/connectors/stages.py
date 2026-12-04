@@ -41,9 +41,7 @@ class _OfflineHttpClient(PoliteHttpClient):
     def _execute_request(self, method: str, url: str, *args: Any, **kwargs: Any) -> Any:
         raise OfflineError(url)
 
-    def fetch_robots_txt(
-        self, domain: str, allowed_domains: Sequence[str] | None = None
-    ) -> None:
+    def fetch_robots_txt(self, domain: str, allowed_domains: Sequence[str] | None = None) -> None:
         raise OfflineError(domain)
 
 
