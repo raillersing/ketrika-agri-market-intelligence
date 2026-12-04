@@ -29,6 +29,7 @@ from ketrika.extraction.llm.replay import ReplayClient
 from ketrika.extraction.pdf import extract_pdf_pages, is_scanned_pdf
 from ketrika.extraction.reconcile import reconcile_records
 
+
 class OdrPriceItem(BaseModel):
     """Pydantic model representing an extracted price item by LLM."""
 
